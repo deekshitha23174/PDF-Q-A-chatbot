@@ -1,0 +1,11 @@
+from dotenv import load_dotenv
+from langchain_groq import ChatGroq
+from langchain_core.messages import HumanMessage
+load_dotenv()
+llm=ChatGroq(
+    model="openai/gpt-oss-120b",
+    temperature=0.7,
+)
+ques=input('enter your question:')
+response=llm.invoke(HumanMessage(content=ques))
+print(f'AI Response: {response.content}')

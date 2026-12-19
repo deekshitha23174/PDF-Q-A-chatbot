@@ -1,0 +1,79 @@
+from dotenv import load_dotenv
+
+# LLM
+from langchain_groq import ChatGroq
+
+# Prompt
+from langchain_core.prompts import ChatPromptTemplate
+
+# PDF Loading & Chunking
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+
+# Embeddings & Vector Store
+from langchain_huggingface import HuggingFaceEmbeddings
+from langchain_chroma import Chroma
+
+# RAG Chain Builders
+from langchain_classic.chains.combine_documents import create_stuff_documents_chain
+from langchain_classic.chains.retrieval import create_retrieval_chain
+# Warnings
+import warnings
+
+warnings.filterwarnings("ignore", category=FutureWarning)
+warnings.filterwarnings("ignore", category=UserWarning)
+load_dotenv()
+llm=ChatGroq(
+    model="openai/gpt-oss-120b",
+    temperature=0.7,
+)
+embeddings=HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
+pdf_path="Vcube_Mysql_Querys.pdf"
+Loader=PyPDFLoader(pdf_path)
+pages=Loader.load()
+text_splitter=RecursiveCharacterTextSplitter(
+    chunk_size=1000,
+    chunk_overlap=200,
+)
+chunks=text_splitter.split_documents(pages)
+vector_store=Chroma.from_documents(
+    documents=chunks,
+    embedding=embeddings,
+    persist_directory="./chroma_db",
+    collection_name="pdf_collection"
+)
+rag_prompt=ChatPromptTemplate.from_messages([
+    (
+        "system",
+        """You are a helpful assistant that answers questions based ONLY
+on the provided context from a PDF document.
+
+RULES:
+- Answer the question using ONLY the information in the context below
+- Be concise and direct in your response
+- If the context contains relevant information, provide a clear answer
+- Use bullet points for listing multiple items
+
+IMPORTANT: If the answer is NOT in the provided context, strictly say:
+"I don't know based on the provided document."
+Do NOT make up or assume any information.
+
+CONTEXT:
+{context}"""
+    ),
+    (
+        "human",
+        "{input}"
+    )
+])
+documents_chain=create_stuff_documents_chain(llm=llm,prompt=rag_prompt)
+retrieval=vector_store.as_retriever(
+    search_type="similarity",
+    search_kwargs={"k":3})
+rag_chain=create_retrieval_chain(retrieval,documents_chain)
+question1="what is the dimension of the embedding vector?"
+response=rag_chain.invoke({"input":question1})
+print(response['answer'])
+question2="what is the receipe for chocolate cake?"
+response=rag_chain.invoke({"input":question1})
+print(response['answer'])
