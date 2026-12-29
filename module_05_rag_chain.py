@@ -1,4 +1,7 @@
+
 from dotenv import load_dotenv
+import warnings
+import os
 
 # LLM
 from langchain_groq import ChatGroq
@@ -6,74 +9,122 @@ from langchain_groq import ChatGroq
 # Prompt
 from langchain_core.prompts import ChatPromptTemplate
 
-# PDF Loading & Chunking
+# PDF Loading
 from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-# Embeddings & Vector Store
+# Embeddings and Vector Store
 from langchain_huggingface import HuggingFaceEmbeddings
 from langchain_chroma import Chroma
 
-# RAG Chain Builders
+# RAG Chain
 from langchain_classic.chains.combine_documents import create_stuff_documents_chain
 from langchain_classic.chains.retrieval import create_retrieval_chain
-# Warnings
-import warnings
 
-warnings.filterwarnings("ignore", category=FutureWarning)
-warnings.filterwarnings("ignore", category=UserWarning)
+warnings.filterwarnings("ignore")
+
 load_dotenv()
-llm=ChatGroq(
+
+# Step 1: Initialize LLM
+llm = ChatGroq(
     model="openai/gpt-oss-120b",
-    temperature=0.7,
+    temperature=0.2
 )
-embeddings=HuggingFaceEmbeddings(model_name="sentence-transformers/all-MiniLM-L6-v2")
-pdf_path="Vcube_Mysql_Querys.pdf"
-Loader=PyPDFLoader(pdf_path)
-pages=Loader.load()
-text_splitter=RecursiveCharacterTextSplitter(
-    chunk_size=1000,
-    chunk_overlap=200,
+
+# Step 2: Create Embeddings
+embeddings = HuggingFaceEmbeddings(
+    model_name="sentence-transformers/all-MiniLM-L6-v2"
 )
-chunks=text_splitter.split_documents(pages)
-vector_store=Chroma.from_documents(
+
+# Step 3: Load PDF
+pdf_path = "Vcube_Mysql_Queries.pdf"
+
+loader = PyPDFLoader(pdf_path)
+pages = loader.load()
+
+print("Total pages:", len(pages))
+
+# Step 4: Split PDF
+text_splitter = RecursiveCharacterTextSplitter(
+    chunk_size=1500,
+    chunk_overlap=300
+)
+
+chunks = text_splitter.split_documents(pages)
+
+print("Total chunks:", len(chunks))
+
+# Step 5: Store in ChromaDB
+vector_store = Chroma.from_documents(
     documents=chunks,
     embedding=embeddings,
-    persist_directory="./chroma_db",
-    collection_name="pdf_collection"
+    persist_directory="./chroma_db_sqljoins",
+    collection_name="sql_joins_collection"
 )
-rag_prompt=ChatPromptTemplate.from_messages([
+
+print("PDF successfully stored in ChromaDB!")
+
+# Step 6: Create Prompt
+rag_prompt = ChatPromptTemplate.from_messages([
     (
         "system",
-        """You are a helpful assistant that answers questions based ONLY
-on the provided context from a PDF document.
+        """
+You are a PDF Question Answering Assistant.
+
+Answer questions using ONLY the provided context.
 
 RULES:
-- Answer the question using ONLY the information in the context below
-- Be concise and direct in your response
-- If the context contains relevant information, provide a clear answer
-- Use bullet points for listing multiple items
-
-IMPORTANT: If the answer is NOT in the provided context, strictly say:
-"I don't know based on the provided document."
-Do NOT make up or assume any information.
+1. Answer directly and clearly.
+2. Include only information relevant to the question.
+3. Do not include unrelated table data or SQL queries.
+4. Avoid unnecessary explanations.
+5. Use bullet points for multiple items.
+6. If the question asks for a count, provide the count
+   and list the items.
+7. Never invent information.
+8. If the answer is unavailable, say:
+   "I don't know based on the provided document."
 
 CONTEXT:
-{context}"""
+{context}
+"""
     ),
-    (
-        "human",
-        "{input}"
-    )
+    ("human", "{input}")
 ])
-documents_chain=create_stuff_documents_chain(llm=llm,prompt=rag_prompt)
-retrieval=vector_store.as_retriever(
-    search_type="similarity",
-    search_kwargs={"k":3})
-rag_chain=create_retrieval_chain(retrieval,documents_chain)
-question1="what is the dimension of the embedding vector?"
-response=rag_chain.invoke({"input":question1})
-print(response['answer'])
-question2="what is the receipe for chocolate cake?"
-response=rag_chain.invoke({"input":question1})
-print(response['answer'])
+
+# Step 7: Create Document Chain
+documents_chain = create_stuff_documents_chain(
+    llm=llm,
+    prompt=rag_prompt
+)
+
+# Step 8: Create Retriever
+retrieval = vector_store.as_retriever(
+    search_type="mmr",
+    search_kwargs={
+        "k": 5,
+        "fetch_k": 10,
+        "lambda_mult": 0.7
+    }
+)
+
+# Step 9: Create RAG Chain
+rag_chain = create_retrieval_chain(
+    retrieval,
+    documents_chain
+)
+
+# Step 10: Ask Questions
+while True:
+
+    question = input("\nAsk a question about your PDF (type exit to stop): ")
+
+    if question.lower() == "exit":
+        break
+
+    response = rag_chain.invoke({
+        "input": question
+    })
+
+    print("\nAI Answer:")
+    print(response["answer"])
